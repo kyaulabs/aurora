@@ -297,25 +297,26 @@ class Aurora
      */
     private function replace(string $line): string
     {
-        foreach ($this->vars as $key => $value) {
-            $reg = '/{{[\s\S](' . $key . ')[\s\S]}}/';
-            if (preg_match($reg, $line)) {
-                //echo "key:{$key} value:{$value}\n";
-                $this->vars_success[] = $key;
-                return preg_replace($reg, $value, $line);
+        // Match the original tokens once, without backtracking through long names.
+        $pattern = '/{{(?<variable>[^{}]{3,}+)}}|{%.(?<directive>css|preload)\(\).%}\n/s';
+        $seen = [];
+        return preg_replace_callback($pattern, function (array $match) use (&$seen): string {
+            if (isset($match['directive'])) {
+                $this->vars_success[] = '~' . $match['directive'];
+                return $match['directive'] === 'css' ? $this->htmlStyles() : $this->htmlPreload();
             }
-        }
-        $reg = '/{%[\s\S](css\(\))[\s\S]%}\n/';
-        if (preg_match($reg, $line)) {
-            $this->vars_success[] = "~css";
-            return preg_replace($reg, $this->htmlStyles(), $line);
-        }
-        $reg = '/{%[\s\S](preload\(\))[\s\S]%}\n/';
-        if (preg_match($reg, $line)) {
-            $this->vars_success[] = "~preload";
-            return preg_replace($reg, $this->htmlPreload(), $line);
-        }
-        return $line;
+
+            // A non-empty name has exactly one separator on each side.
+            $name = substr($match['variable'], 1, -1);
+            if (!array_key_exists($name, $this->vars)) {
+                return $match[0];
+            }
+            if (!isset($seen[$name])) {
+                $this->vars_success[] = $name;
+                $seen[$name] = true;
+            }
+            return (string)$this->vars[$name];
+        }, $line);
     }
 
     /**
@@ -344,8 +345,8 @@ class Aurora
     {
         $fd = @fopen($this->resolveTemplatePath($this->aurora_template), 'r');
         if ($fd) {
-            while (($buffer = fgets($fd, 4096)) !== false) {
-                printf("%s", $this->replace($buffer));
+            while (($line = fgets($fd)) !== false) {
+                printf("%s", $this->replace($line));
             }
             if (!feof($fd)) {
                 echo "Error: unexpected fgets() failure.\n";
